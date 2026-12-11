@@ -5,15 +5,20 @@ import path from 'node:path';
  * The worker agent may run inside a container while talking to the host
  * daemon through /var/run/docker.sock; the daemon cannot bind-mount paths
  * that exist only in the agent container's filesystem namespace.
+ *
+ * Path arithmetic always uses POSIX semantics: the worker agent and the
+ * Docker daemon it talks to live in Linux namespaces, so workspace paths
+ * are POSIX even when this module is exercised from a Windows host.
  */
 export function getDockerHostWorkspacePath(workerRoot, hostRoot, workspacePath) {
-  const resolvedWorkerRoot = path.resolve(workerRoot);
-  const resolvedWorkspace = path.resolve(workspacePath);
-  const relative = path.relative(resolvedWorkerRoot, resolvedWorkspace);
+  const posix = path.posix;
+  const resolvedWorkerRoot = posix.resolve(workerRoot);
+  const resolvedWorkspace = posix.resolve(workspacePath);
+  const relative = posix.relative(resolvedWorkerRoot, resolvedWorkspace);
 
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  if (relative === '..' || relative.startsWith('../') || posix.isAbsolute(relative)) {
     throw new Error('Worker workspace must be inside KESTREL_WORKER_WORKDIR');
   }
 
-  return path.join(path.resolve(hostRoot || workerRoot), relative);
+  return posix.join(posix.resolve(hostRoot || workerRoot), relative);
 }

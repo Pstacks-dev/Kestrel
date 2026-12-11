@@ -27,11 +27,21 @@ test('rejects traversal, absolute paths and Windows separators', async () => {
   }
 });
 
-test('rejects symlinked working directories that escape the workspace', async () => {
+test('rejects symlinked working directories that escape the workspace', async (t) => {
   const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'kestrel-job-root-'));
   const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'kestrel-job-outside-'));
   try {
-    await fs.symlink(outside, path.join(workspace, 'escape'), 'dir');
+    try {
+      await fs.symlink(outside, path.join(workspace, 'escape'), 'dir');
+    } catch (error) {
+      // Windows requires SeCreateSymbolicLinkPrivilege (or Developer Mode)
+      // to create directory symlinks; skip rather than fail off-platform.
+      if (error?.code === 'EPERM' || error?.code === 'EACCES') {
+        t.skip(`directory symlinks are not permitted on this host (${error.code})`);
+        return;
+      }
+      throw error;
+    }
     await assert.rejects(resolveJobWorkingDirectory(workspace, 'escape'), /escapes the repository workspace/);
   } finally {
     await fs.rm(workspace, { recursive: true, force: true });

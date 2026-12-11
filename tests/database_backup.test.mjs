@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import {
   assertDistinctRestoreDatabase,
   createEncryptedDatabaseBackup,
@@ -122,8 +122,11 @@ test('rejects unsafe backup retention windows', async () => {
 
 test('creates, uploads, downloads and verifies an encrypted PostgreSQL backup end to end', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kestrel-backup-e2e-'));
-  const pgDumpBin = path.join(directory, 'pg_dump');
-  const pgRestoreBin = path.join(directory, 'pg_restore');
+  // Node-script shims stand in for pg_dump/pg_restore. The backup library
+  // spawns .mjs binaries through the current node binary, which works on
+  // Windows too (a bare shebang script cannot be spawned there).
+  const pgDumpBin = path.join(directory, 'fake-pg-dump.mjs');
+  const pgRestoreBin = path.join(directory, 'fake-pg-restore.mjs');
   const key = crypto.randomBytes(32);
   let uploaded = null;
   const calls = [];
@@ -143,10 +146,8 @@ test('creates, uploads, downloads and verifies an encrypted PostgreSQL backup en
     return new Response('not found', { status: 404 });
   };
   try {
-    await writeFile(pgDumpBin, '#!/usr/bin/env node\nprocess.stdout.write("fake PostgreSQL custom archive");\n');
-    await writeFile(pgRestoreBin, '#!/usr/bin/env node\nprocess.stdout.write("1; 0 0 TABLE public projects postgres");\n');
-    await chmod(pgDumpBin, 0o755);
-    await chmod(pgRestoreBin, 0o755);
+    await writeFile(pgDumpBin, 'process.stdout.write("fake PostgreSQL custom archive");\n');
+    await writeFile(pgRestoreBin, 'process.stdout.write("1; 0 0 TABLE public projects postgres");\n');
     const backup = await createEncryptedDatabaseBackup({
       databaseUrl: 'postgresql://backup:secret@db.example.test:5432/kestrel?sslmode=require',
       storageUrl: 'https://backup-project.supabase.co',

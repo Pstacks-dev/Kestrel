@@ -127,13 +127,24 @@ function postgresArgs(connection) {
   ];
 }
 
+// Node scripts (e.g. test shims) cannot be spawned directly on Windows, and
+// Node >= 20.12 rejects .cmd/.bat spawns without a shell (CVE-2024-27980).
+// Run them through the current node binary instead; real pg_dump/pg_restore
+// executables are spawned as before.
+function spawnPgTool(bin, args, options) {
+  if (/\.(?:mjs|cjs|js)$/i.test(String(bin))) {
+    return spawn(process.execPath, [bin, ...args], options);
+  }
+  return spawn(bin, args, options);
+}
+
 async function runPgDump(databaseUrl, encryptedPath, key, pgDumpBin = 'pg_dump') {
   const connection = parsePostgresConnection(databaseUrl, 'source database');
   const args = [
     '--format=custom', '--no-owner', '--no-acl', '--compress=6',
     ...postgresArgs(connection),
   ];
-  const child = spawn(pgDumpBin, args, { shell: false, env: postgresEnv(connection), stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnPgTool(pgDumpBin, args, { shell: false, env: postgresEnv(connection), stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-12000); });
   const exit = new Promise((resolve, reject) => {
@@ -333,7 +344,7 @@ async function runPgRestore(pgRestoreBin, dumpPath, connection) {
 }
 
 async function runUtility(command, args, env) {
-  const child = spawn(command, args, { shell: false, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnPgTool(command, args, { shell: false, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-12000); });
   const stdout = [];
