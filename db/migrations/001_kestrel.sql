@@ -1,4 +1,13 @@
-create extension if not exists pgcrypto;
+-- pgcrypto is only needed for crypt()/digest() helpers; gen_random_uuid()
+-- is core since PG13. Create it when available so plain Postgres and the
+-- embedded PGlite build (which ships no contrib extensions) can run 001.
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pgcrypto') then
+    execute 'create extension if not exists pgcrypto';
+  end if;
+end
+$$;
 
 do $$
 begin

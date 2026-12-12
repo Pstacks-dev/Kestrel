@@ -21,7 +21,12 @@
     "test": "node --test",
     "backup:db": "node scripts/backup-database.mjs",
     "backup:verify": "node scripts/verify-database-backup.mjs",
-    "production:smoke": "node scripts/smoke-production.mjs"
+    "production:smoke": "node scripts/smoke-production.mjs",
+    "secrets:generate": "node scripts/generate-local-secrets.mjs",
+    "provision:fresh": "node scripts/provision-fresh-env.mjs",
+    "health:check": "node scripts/check-health.mjs",
+    "db:shell": "node scripts/db-shell.mjs",
+    "db:local": "node scripts/migrate.mjs && node server/control-plane.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -39,7 +44,8 @@
     "@supabase/supabase-js": "^2.57.4",
     "pg": "^8.16.3",
     "helmet": "^8.1.0",
-    "express-rate-limit": "^8.1.0"
+    "express-rate-limit": "^8.1.0",
+    "@electric-sql/pglite": "^0.6.3"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

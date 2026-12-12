@@ -59,3 +59,13 @@ test('rejects unsupported Node versions', () => {
   const result = validateKestrelEnvironment(productionEnv, '18.19.0');
   assert.ok(result.errors.some((error) => error.includes('Node.js version >= 20')));
 });
+
+test('embedded local database satisfies development config without a Postgres URL', () => {
+  const result = validateKestrelEnvironment({ NODE_ENV: 'development', KESTREL_DATABASE: 'pglite' }, '22.0.0');
+  assert.deepEqual(result.errors, []);
+});
+
+test('embedded local database is rejected in production', () => {
+  const result = validateKestrelEnvironment({ ...productionEnv, KESTREL_DATABASE: 'pglite' }, '22.0.0');
+  assert.ok(result.errors.some((error) => error.includes('KESTREL_DATABASE=pglite')));
+});

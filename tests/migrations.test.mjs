@@ -239,3 +239,17 @@ test('Heroku cost approval migration enforces an explicit supported plan and own
   assert.match(sql, /provider_id <> 'heroku'/i);
   assert.match(sql, /not valid/i);
 });
+
+test('scheduler and storage migrations are portable to plain Postgres', async () => {
+  const scheduler = await readFile(new URL('../db/migrations/030_supabase_managed_scheduler.sql', import.meta.url), 'utf8');
+  const cronGet = await readFile(new URL('../db/migrations/032_supabase_cron_use_get.sql', import.meta.url), 'utf8');
+  const sandboxCron = await readFile(new URL('../db/migrations/044_sandbox_pipeline_scheduler.sql', import.meta.url), 'utf8');
+  const roles = await readFile(new URL('../db/migrations/045_local_postgres_roles.sql', import.meta.url), 'utf8');
+  for (const sql of [scheduler, cronGet, sandboxCron]) {
+    assert.match(sql, /pg_cron|pg_net/, 'scheduler migrations must reference pg_cron/pg_net inside their guard');
+    assert.match(sql, /exists \(select 1 from pg_(extension|available_extensions)/i, 'scheduler migrations must guard Supabase-only extensions');
+  }
+  assert.match(roles, /create role anon nologin/i);
+  assert.match(roles, /create role authenticated nologin/i);
+  assert.match(roles, /create role service_role nologin/i);
+});

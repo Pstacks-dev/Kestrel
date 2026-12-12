@@ -8,3 +8,8 @@ coverage/
 !.env.example
 !.env.worker.example
 .env.worker
+.vercel
+.kestrel-data/
+.neon-url.txt
+.env.bak-embedded-switch
+.env.bak-preneon

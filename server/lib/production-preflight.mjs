@@ -8,9 +8,15 @@ export function validateKestrelEnvironment(env = process.env, nodeVersion = proc
     errors.push(`Node.js version >= 20 is required (currently ${nodeVersion})`);
   }
 
+  const databaseMode = (env.KESTREL_DATABASE || '').trim().toLowerCase();
+  const embeddedLocalDb = databaseMode === 'pglite';
   const databaseUrl = env.SUPABASE_DB_URL || env.DATABASE_URL;
-  if (!databaseUrl || /\[PASSWORD\]/i.test(databaseUrl)) {
-    errors.push('SUPABASE_DB_URL or DATABASE_URL is missing or contains placeholder values');
+  if (embeddedLocalDb) {
+    if (production) {
+      errors.push('KESTREL_DATABASE=pglite (embedded local database) is not permitted in production; use SUPABASE_DB_URL or DATABASE_URL');
+    }
+  } else if (!databaseUrl || /\[PASSWORD\]/i.test(databaseUrl)) {
+    errors.push('SUPABASE_DB_URL or DATABASE_URL is missing or contains placeholder values (or set KESTREL_DATABASE=pglite for the embedded local database)');
   } else {
     try {
       const parsed = new URL(databaseUrl);
