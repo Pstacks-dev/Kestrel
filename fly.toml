@@ -1,0 +1,47 @@
+# Kestrel on Fly.io — single container (UI + API), external Neon Postgres.
+# Deploy: fly launch (creates app + sets name/region) then:
+#   fly secrets set DATABASE_URL=... KESTREL_ENCRYPTION_KEY=... JWT_SECRET=... \
+#     KESTREL_CRON_SECRET=... KESTREL_STORAGE=disabled
+#   fly deploy
+# DATABASE_URL should be the Neon DIRECT (non-pooled) connection string so
+# migrations and DDL work reliably; the app also uses it directly (pool max
+# is capped via DB_POOL_MAX below).
+app = "kestrel-ci"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile.fly"
+
+[env]
+  NODE_ENV = "production"
+  KESTREL_DATABASE = "pg"
+  KESTREL_STORAGE = "disabled"
+  KESTREL_SERVE_FRONTEND = "true"
+  TRUST_PROXY = "true"
+  PORT = "8080"
+  DB_POOL_MAX = "5"
+  # Sandbox execution needs Vercel credentials (out of scope for this deploy);
+  # persistent/self-hosted workers are the execution path here.
+  KESTREL_EXECUTION_MODE = "persistent-workers"
+  KESTREL_MIN_READY_WORKERS = "0"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[[http_service.checks]]
+  grace_period = "30s"
+  interval = "15s"
+  method = "get"
+  path = "/api/health"
+  proto = "http"
+  timeout = "5s"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1

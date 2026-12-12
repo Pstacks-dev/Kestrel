@@ -32,6 +32,12 @@ export function validateKestrelEnvironment(env = process.env, nodeVersion = proc
     warnings.push('Supabase browser authentication is not fully configured; built-in JWT mode may be used.');
   }
 
+  // KESTREL_STORAGE=disabled is an explicit operator choice to run without
+  // Supabase object storage (built-in JWT auth, no artifact/project-file
+  // uploads). It downgrades the storage requirements below to warnings so a
+  // standalone/single-container deployment can pass preflight honestly.
+  const storageDisabled = (env.KESTREL_STORAGE || '').trim().toLowerCase() === 'disabled';
+
   if (production) {
     if (typeof env.KESTREL_ENCRYPTION_KEY !== 'string' || env.KESTREL_ENCRYPTION_KEY.length < 32) {
       errors.push('KESTREL_ENCRYPTION_KEY must be configured with at least 32 characters in production');
@@ -47,10 +53,18 @@ export function validateKestrelEnvironment(env = process.env, nodeVersion = proc
     let storageUrl;
     try { storageUrl = new URL(env.SUPABASE_URL || ''); } catch {}
     if (!storageUrl || storageUrl.protocol !== 'https:') {
-      errors.push('SUPABASE_URL must be a valid HTTPS URL in production');
+      if (storageDisabled) {
+        warnings.push('SUPABASE_URL is not a valid HTTPS URL; object storage is disabled (KESTREL_STORAGE=disabled)');
+      } else {
+        errors.push('SUPABASE_URL must be a valid HTTPS URL in production');
+      }
     }
     if (typeof env.SUPABASE_SERVICE_ROLE_KEY !== 'string' || env.SUPABASE_SERVICE_ROLE_KEY.length < 32) {
-      errors.push('SUPABASE_SERVICE_ROLE_KEY is required for private project and artifact storage in production');
+      if (storageDisabled) {
+        warnings.push('SUPABASE_SERVICE_ROLE_KEY is not configured; artifact and project-file storage are disabled (KESTREL_STORAGE=disabled)');
+      } else {
+        errors.push('SUPABASE_SERVICE_ROLE_KEY is required for private project and artifact storage in production');
+      }
     }
     if (env.DB_SSL === 'disable') {
       errors.push('DB_SSL=disable is not permitted in production');

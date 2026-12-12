@@ -1,0 +1,35 @@
+# Single-container Kestrel for Fly.io (and any Docker host):
+# builds the frontend, then serves UI + API from the control plane.
+# Database is external Postgres (Neon/Supabase) via DATABASE_URL secret.
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+# Built-in JWT mode: no Supabase browser keys baked in (lib-supabase falls
+# back to /api/auth/*). API is same-origin.
+ENV VITE_API_BASE_URL=/api
+RUN npm run build
+
+FROM node:22-alpine
+RUN apk add --no-cache docker-cli git ca-certificates
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY server ./server
+COPY worker ./worker
+COPY db ./db
+COPY scripts ./scripts
+COPY --from=build /app/dist ./dist
+RUN mkdir -p /var/lib/kestrel /var/lib/kestrel-worker && chown -R node:node /var/lib/kestrel /var/lib/kestrel-worker
+ENV NODE_ENV=production \
+    KESTREL_DATABASE=pg \
+    KESTREL_SERVE_FRONTEND=true \
+    PORT=8080
+USER node
+EXPOSE 8080
+# Fly terminates TLS at its edge and forwards plain HTTP; trust the proxy hop.
+ENV TRUST_PROXY=true
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "server/control-plane.mjs"]

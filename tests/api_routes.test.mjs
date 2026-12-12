@@ -33,7 +33,7 @@ test('API Endpoints and Security Middleware', async (t) => {
     assert.equal(typeof data.ok, 'boolean');
     assert.ok(['connected', 'unavailable'].includes(data.database));
     assert.ok(['ready', 'incomplete', 'unknown'].includes(data.schema));
-    assert.ok(['configured', 'missing_configuration'].includes(data.artifactStorage));
+    assert.ok(['configured', 'missing_configuration', 'disabled'].includes(data.artifactStorage));
     assert.equal(typeof data.workers.minimum, 'number');
     assert.doesNotMatch(JSON.stringify(data), /password|service_role|postgresql:\/\//i);
     if (res.status === 200) {

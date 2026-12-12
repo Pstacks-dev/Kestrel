@@ -3,6 +3,9 @@ import express from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { pool, query, transaction } from './lib/db.mjs';
 import { validatePipelineJobs } from './lib/pipeline.mjs';
@@ -334,6 +337,13 @@ app.get('/api/ready', async (_req, res) => {
     ? Math.max(1, Math.min(100, Math.floor(configuredMinimum)))
     : 1;
   const artifactStorageConfigured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  // KESTREL_STORAGE=disabled: operator explicitly runs without Supabase object
+  // storage (built-in JWT mode). Readiness then reports 'disabled' instead of
+  // gating on storage that will never be configured.
+  const artifactStorageDisabled = (process.env.KESTREL_STORAGE || '').trim().toLowerCase() === 'disabled';
+  const artifactStorageStatus = artifactStorageDisabled
+    ? 'disabled'
+    : artifactStorageConfigured ? 'configured' : 'missing_configuration';
   try {
     const schema = await query(`select
       to_regclass('public.workers') is not null as workers,
@@ -350,7 +360,7 @@ app.get('/api/ready', async (_req, res) => {
         service: 'kestrel-control-plane',
         database: 'connected',
         schema: 'incomplete',
-        artifactStorage: artifactStorageConfigured ? 'configured' : 'missing_configuration',
+        artifactStorage: artifactStorageStatus,
         workers: { status: 'unknown', minimum: minimumWorkers },
       });
     }
@@ -383,13 +393,13 @@ app.get('/api/ready', async (_req, res) => {
         ? ephemeralRunnerConfigured && ephemeralRunnerHeartbeatFresh
         : onlineWorkers >= minimumWorkers;
     const workerReady = executionReady;
-    const ready = workerReady && artifactStorageConfigured;
+    const ready = workerReady && (artifactStorageConfigured || artifactStorageDisabled);
     res.status(ready ? 200 : 503).json({
       ok: ready,
       service: 'kestrel-control-plane',
       database: 'connected',
       schema: 'ready',
-      artifactStorage: artifactStorageConfigured ? 'configured' : 'missing_configuration',
+      artifactStorage: artifactStorageStatus,
       execution: {
         mode: sandboxModeRequested ? 'vercel-sandbox'
           : ephemeralRunnerModeRequested ? 'github-hosted-ephemeral' : 'persistent-workers',
@@ -417,7 +427,7 @@ app.get('/api/ready', async (_req, res) => {
       service: 'kestrel-control-plane',
       database: 'unavailable',
       schema: 'unknown',
-      artifactStorage: artifactStorageConfigured ? 'configured' : 'missing_configuration',
+      artifactStorage: artifactStorageStatus,
       workers: { status: 'unknown', minimum: minimumWorkers },
     });
   }
@@ -2132,6 +2142,28 @@ registerHostingRoutes(app, { userAuth, query });
 registerHostingConnectionRoutes(app, { userAuth, query, transaction });
 registerManagedDeploymentRoutes(app, { userAuth, query, transaction });
 registerEphemeralRunnerRoutes(app, { query, transaction });
+
+// Optional single-container mode (e.g. Fly.io): serve the built frontend from
+// dist/ with SPA fallback, so one process serves UI + API. Opt-in via
+// KESTREL_SERVE_FRONTEND=true; the split nginx deployment leaves this unset.
+if ((process.env.KESTREL_SERVE_FRONTEND || '').trim().toLowerCase() === 'true') {
+  // Default: <repo>/dist relative to this file (server/../dist), independent
+  // of process CWD. KESTREL_DIST_DIR overrides.
+  const repoDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+  const distDir = process.env.KESTREL_DIST_DIR
+    ? path.resolve(process.env.KESTREL_DIST_DIR)
+    : repoDist;
+  if (existsSync(path.join(distDir, 'index.html'))) {
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
+      if (req.method !== 'GET') return next();
+      return res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    console.warn(`KESTREL_SERVE_FRONTEND=true but no frontend build found at ${distDir}; API-only mode.`);
+  }
+}
 
 // Safe Error Handling Middleware
 app.use((err, _req, res, _next) => {

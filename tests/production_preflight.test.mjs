@@ -69,3 +69,29 @@ test('embedded local database is rejected in production', () => {
   const result = validateKestrelEnvironment({ ...productionEnv, KESTREL_DATABASE: 'pglite' }, '22.0.0');
   assert.ok(result.errors.some((error) => error.includes('KESTREL_DATABASE=pglite')));
 });
+
+test('KESTREL_STORAGE=disabled downgrades storage requirements in production', () => {
+  const env = {
+    NODE_ENV: 'production',
+    SUPABASE_DB_URL: productionEnv.SUPABASE_DB_URL,
+    KESTREL_ENCRYPTION_KEY: 'e'.repeat(64),
+    JWT_SECRET: 'j'.repeat(64),
+    KESTREL_CRON_SECRET: 'c'.repeat(64),
+    KESTREL_STORAGE: 'disabled',
+  };
+  const result = validateKestrelEnvironment(env, '22.0.0');
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.warnings.some((warning) => warning.includes('KESTREL_STORAGE=disabled')));
+});
+
+test('storage requirements stay errors without the explicit disabled opt-in', () => {
+  const env = {
+    NODE_ENV: 'production',
+    SUPABASE_DB_URL: productionEnv.SUPABASE_DB_URL,
+    KESTREL_ENCRYPTION_KEY: 'e'.repeat(64),
+    JWT_SECRET: 'j'.repeat(64),
+    KESTREL_CRON_SECRET: 'c'.repeat(64),
+  };
+  const result = validateKestrelEnvironment(env, '22.0.0');
+  assert.ok(result.errors.some((error) => error.includes('SUPABASE_SERVICE_ROLE_KEY')));
+});
