@@ -10,7 +10,7 @@ app = "kestrel-ci"
 primary_region = "iad"
 
 [build]
-  dockerfile = "Dockerfile.fly"
+  dockerfile = "Dockerfile.app"
 
 [env]
   NODE_ENV = "production"
