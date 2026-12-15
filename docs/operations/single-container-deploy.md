@@ -3,7 +3,8 @@
 One image serves UI + API: `server/control-plane.mjs` serves the built
 frontend from `dist/` (`KESTREL_SERVE_FRONTEND=true`) and the API from the
 same process. The build file is **`Dockerfile.app`** (canonical for both
-platforms — `fly.toml` and `railway.json` point at it).
+platforms — `fly.toml` points at it, and the Railway IaC file
+`.railway/railway.ts` does too).
 
 ## Architecture
 
@@ -55,18 +56,35 @@ Dockerfile defaults).
 
 ## Railway
 
+Service config lives in **`.railway/railway.ts`** (Infrastructure-as-Code;
+CLI v5 ignores the deprecated `railway.json` for `railway up` and falls back
+to Railpack auto-detection — migrated 2026-12-15 via
+`railway config migrate --service kestrel --variables unmanaged --apply`
++ `railway config migrate cutover`). Variables are **unmanaged** by IaC:
+set them with the CLI, never in the `.ts` file.
+
 ```bash
-railway init                    # or connect the repo in the dashboard
-railway variables --set DATABASE_URL=...
-railway variables --set KESTREL_ENCRYPTION_KEY=...
-railway variables --set JWT_SECRET=...
-railway variables --set KESTREL_CRON_SECRET=...
-railway up                      # builds ./Dockerfile.app per railway.json
+railway add --service kestrel                     # empty service in the linked project
+railway variable set DATABASE_URL=... --service kestrel --skip-deploys
+railway variable set KESTREL_ENCRYPTION_KEY=... --service kestrel --skip-deploys
+railway variable set JWT_SECRET=... --service kestrel --skip-deploys
+railway variable set KESTREL_CRON_SECRET=... --service kestrel --skip-deploys
+# ...plus the non-secret runtime vars (see Dockerfile.app ENV defaults)
+railway config apply                              # hand management to IaC (once)
+railway up <repo-path> --path-as-root --service kestrel -y -d
+railway domain --service kestrel                  # generates the public *.up.railway.app URL
 ```
 
+> **Upload-root gotcha (hit twice on 2026-12-15):** bare `railway up` can
+> archive the **parent** directory of the repo (Railpack then fails with
+> "could not determine how to build" and, worse, uploads stray parent files
+> like a `.neon-url.txt` secrets drop file to the builder). Always pass the
+> repo path with `--path-as-root`, and keep secrets out of the parent dir.
+> `.dockerignore` excludes `.env*`, `.neon-url.txt`, `.kestrel-data`,
+> `.claude`, and `.vercel` from the build context.
+
 Railway injects `PORT`; the app reads `process.env.PORT` (fallback 8080).
-Generate a domain in the service settings to get the public URL, then check
-`/api/health`.
+Then check `/api/health` (public URL) and `/api/ready`.
 
 ## Notes
 
