@@ -59,6 +59,10 @@
 .managed-provider-error{font-size:10px;color:#a44c3e;line-height:1.5}
 .managed-provider-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px}
 .managed-provider-actions .btn{font-size:10px;padding:8px 10px;min-height:32px}
+.managed-provider-connect{display:flex;flex-direction:column;gap:6px;margin-top:5px}
+.managed-provider-connect .btn{font-size:10px;padding:8px 10px;min-height:32px}
+.managed-provider-note{font-size:10px;color:#85867d;line-height:1.6;margin:0}
+.managed-provider-note-link{background:none;border:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .managed-provider-form{display:flex;flex-direction:column;gap:9px;margin-top:4px}
 .managed-provider-form label,.managed-artifact-field{display:flex;flex-direction:column;gap:5px;font-size:10px;color:#66675f}
 .managed-provider-form input,.managed-provider-form textarea,.managed-artifact-field textarea{width:100%;min-width:0;border:1px solid #deddd5;background:#fff;padding:9px;font:11px 'DM Mono';color:#30312c;outline:none}

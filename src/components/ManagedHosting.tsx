@@ -4,6 +4,7 @@ import { Check, ChevronDown, CircleAlert, Cloud, Loader2, Plus, RefreshCw, Shiel
 type Provider = {
   id: string; name: string; category: string; connected: boolean;
   connection?: { status: string; accountLabel?: string | null; lastVerifiedAt?: string | null; lastError?: string | null } | null;
+  zeroCredential?: boolean; handoffUrl?: string | null; needsRepository?: boolean; apiKeyNote?: string | null;
 };
 type Deployment = {
   id: string; provider: string; status: string; branch: string; commitSha: string;
@@ -24,9 +25,21 @@ const PROVIDERS: Record<string, Field[]> = {
   vercel: [{ key: 'token', label: 'Vercel access token' }, { key: 'teamId', label: 'Team ID', optional: true }],
   netlify: [{ key: 'authToken', label: 'Netlify personal access token' }],
   'cloudflare-pages': [{ key: 'apiToken', label: 'Cloudflare API token' }, { key: 'accountId', label: 'Cloudflare account ID' }],
+  'github-pages': [{ key: 'token', label: 'GitHub token (OAuth)' }],
+  'surge': [{ key: 'token', label: 'Surge token' }],
+  'koyeb': [{ key: 'token', label: 'Koyeb API token' }],
+  'deno-deploy': [{ key: 'token', label: 'Deno Deploy token' }],
+  'huggingface-spaces': [{ key: 'token', label: 'HF token' }, { key: 'username', label: 'HF username' }],
 };
 
 const labelStatus = (status?: string) => status === 'verified' ? 'Verified' : status === 'configured' ? 'Needs verification' : status === 'error' ? 'Verification failed' : 'Not connected';
+
+// Providers with no browser connect flow (no OAuth, no sign-in-and-confirm
+// import) are hidden from connect cards: Kestrel could only deploy there
+// with a pasted API key or IAM credential. Server adapters stay intact, so
+// pooled operator credentials and future OAuth support still work — remove
+// an id here to bring its card back.
+const CONNECT_HIDDEN_PROVIDERS = new Set(['flyio', 'google-cloud-run', 'aws-ecs-express', 'digitalocean-app-platform', 'heroku']);
 
 export function ManagedHosting({ apiBase, accessToken, organizationId, projectId }: {
   apiBase: string; accessToken: string; organizationId: string; projectId: string;
@@ -65,7 +78,10 @@ export function ManagedHosting({ apiBase, accessToken, organizationId, projectId
     setLoading(true);
     setError('');
     try {
-      const result = await request(`/workspaces/${organizationId}/hosting/providers`);
+      // ?projectId lets the server attach zero-credential handoff URLs
+      // (provider import pages pre-filled with this project's repo).
+      const handoffQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+      const result = await request(`/workspaces/${organizationId}/hosting/providers${handoffQuery}`);
       setProviders(result.providers || []);
       try { setHerokuPricing(await request('/heroku/dyno-pricing')); } catch { setHerokuPricing(null); }
     } catch (e: any) { setError(e.message || 'Could not load hosting providers'); }
@@ -89,7 +105,7 @@ export function ManagedHosting({ apiBase, accessToken, organizationId, projectId
     } catch (e: any) { setError(e.message || 'Could not load deployment history'); }
   }
 
-  useEffect(() => { refresh(); }, [organizationId, accessToken]);
+  useEffect(() => { refresh(); }, [organizationId, accessToken, projectId]);
   useEffect(() => { refreshDeployments(); }, [projectId, accessToken]);
 
   async function save(providerId: string) {
@@ -171,7 +187,14 @@ export function ManagedHosting({ apiBase, accessToken, organizationId, projectId
       const result = await request(`/projects/${projectId}/managed-deployments`, {
         method: 'POST', body: JSON.stringify(body),
       });
-      setMessage(`Deployment started with ${result.selectedProvider || result.deployment?.provider || 'the selected provider'}.`);
+      if (result.mode === 'claim' && result.claimUrl) {
+        setMessage(result.message || `Open ${result.claimUrl} to finish deploying on ${result.selectedProvider} — sign in there, no API key needed.`);
+        window.open(result.claimUrl, '_blank', 'noopener');
+      } else if (result.mode === 'pooled') {
+        setMessage(result.message || `Deployed instantly via Kestrel's ${result.selectedProvider} pool — no API key needed.`);
+      } else {
+        setMessage(`Deployment started with ${result.selectedProvider || result.deployment?.provider || 'the selected provider'}.`);
+      }
       await refreshDeployments();
     } catch (e: any) { setError(e.message || 'Could not start deployment'); }
     finally { setDeploying(false); }
@@ -179,13 +202,13 @@ export function ManagedHosting({ apiBase, accessToken, organizationId, projectId
 
   return <section className="managed-hosting">
     <div className="managed-hosting-heading">
-      <div><div className="eyebrow">MANAGED HOSTING</div><h3>Connect a hosting account</h3><p>Connect a provider once. Kestrel stores credentials encrypted and selects a compatible verified provider when you deploy.</p></div>
+      <div><div className="eyebrow">MANAGED HOSTING</div><h3>Connect a hosting account</h3><p>Most providers connect with one click — you sign in there and confirm, no API key needed. Where a provider has no import flow, Kestrel stores an API key encrypted and deploys in your name.</p></div>
       <button className="btn btn-light" onClick={() => { refresh(); refreshDeployments(); }} disabled={loading}><RefreshCw size={14}/> Refresh</button>
     </div>
     {message && <div className="managed-hosting-notice success"><Check size={15}/>{message}</div>}
     {error && <div className="managed-hosting-notice error"><CircleAlert size={15}/>{error}</div>}
     <div className="managed-provider-grid">
-      {providers.map((provider) => <article className="managed-provider-card" key={provider.id}>
+      {providers.filter((provider) => !CONNECT_HIDDEN_PROVIDERS.has(provider.id) || provider.connected).map((provider) => <article className="managed-provider-card" key={provider.id}>
         <div className="managed-provider-top"><span className="managed-provider-icon"><Cloud size={17}/></span><span className={provider.connection?.status === 'verified' ? 'pill pill-green' : 'pill pill-muted'}>{labelStatus(provider.connection?.status)}</span></div>
         <h4>{provider.name}</h4><p>{provider.category.replaceAll('-', ' ')}</p>
         {provider.connection?.lastError && <small className="managed-provider-error">{provider.connection.lastError}</small>}
@@ -195,9 +218,25 @@ export function ManagedHosting({ apiBase, accessToken, organizationId, projectId
               <input type={field.key.toLowerCase().includes('secret') || field.key.toLowerCase().includes('token') || field.key === 'apiKey' ? 'password' : 'text'} value={credentials[field.key] || ''} onChange={(e) => setCredentials((old) => ({ ...old, [field.key]: e.target.value }))} placeholder={field.placeholder || field.label} />}
           </label>)}
           <div className="managed-provider-actions"><button className="btn btn-dark" disabled={saving} onClick={() => save(provider.id)}>{saving ? 'Saving…' : 'Save credentials'}</button><button className="btn btn-light" onClick={() => { setEditing(null); setCredentials({}); }}>Cancel</button></div>
-        </div> : <div className="managed-provider-actions">
-          <button className="btn btn-light" onClick={() => { setEditing(provider.id); setCredentials({}); }}><Plus size={14}/>{provider.connected ? 'Update credentials' : 'Connect'}</button>
-          {provider.connected && <><button className="btn btn-light" disabled={verifying === provider.id} onClick={() => verify(provider.id)}>{verifying === provider.id ? <Loader2 className="spin" size={14}/> : <ShieldCheck size={14}/>}Verify</button><button className="btn btn-quiet" title="Disconnect" onClick={() => disconnect(provider.id)}><Trash2 size={14}/></button></>}
+        </div> : <div className="managed-provider-connect">
+          {/* Zero-key connect: the provider's own sign-in-and-confirm import
+              page, pre-filled with this project's repo. No API key ever
+              touches Kestrel. Providers without that flow honestly say why
+              they need a key (apiKeyNote). */}
+          {!provider.connected && provider.handoffUrl && <>
+            <button className="btn btn-dark" onClick={() => window.open(provider.handoffUrl!, '_blank', 'noopener')}>Connect {provider.name}</button>
+            <p className="managed-provider-note">Sign in on {provider.name} and confirm the import — no API key needed. <button className="managed-provider-note-link" type="button" onClick={() => { setEditing(provider.id); setCredentials({}); }}>Use an API key instead</button></p>
+          </>}
+          {!provider.connected && !provider.handoffUrl && provider.needsRepository && (
+            <p className="managed-provider-note">Connect a Git repository to this project to link {provider.name} with one click — or <button className="managed-provider-note-link" type="button" onClick={() => { setEditing(provider.id); setCredentials({}); }}>use an API key</button>.</p>
+          )}
+          {(!provider.zeroCredential || provider.connected) && <>
+            {provider.apiKeyNote && !provider.connected && <p className="managed-provider-note">{provider.apiKeyNote}</p>}
+            <div className="managed-provider-actions">
+              <button className="btn btn-light" onClick={() => { setEditing(provider.id); setCredentials({}); }}><Plus size={14}/>{provider.connected ? 'Update credentials' : 'Connect with API key'}</button>
+              {provider.connected && <><button className="btn btn-light" disabled={verifying === provider.id} onClick={() => verify(provider.id)}>{verifying === provider.id ? <Loader2 className="spin" size={14}/> : <ShieldCheck size={14}/>}Verify</button><button className="btn btn-quiet" title="Disconnect" onClick={() => disconnect(provider.id)}><Trash2 size={14}/></button></>}
+            </div>
+          </>}
         </div>}
       </article>)}
     </div>

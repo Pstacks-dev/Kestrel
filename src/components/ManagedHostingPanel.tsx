@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 type ProviderField = { key: string; label: string; optional?: boolean; multiline?: boolean };
 type ProviderConnection = { providerId: string; accountLabel?: string | null; status: string; lastError?: string | null };
-type Provider = { id: string; name: string; category: string; connected: boolean; connection?: ProviderConnection | null };
+type Provider = {
+  id: string; name: string; category: string; connected: boolean; connection?: ProviderConnection | null;
+  zeroCredential?: boolean; handoffUrl?: string | null; needsRepository?: boolean; apiKeyNote?: string | null;
+};
 type HerokuPricing = { catalogVersion: string; plans: Record<string, { label: string; monthlyUsd: number }> };
 type Deployment = {
   id: string; provider: string; status: string; branch: string; commitSha: string;
@@ -38,6 +41,13 @@ const fields: Record<string, ProviderField[]> = {
   'deno-deploy': [{ key: 'token', label: 'Deno Deploy token' }],
   'huggingface-spaces': [{ key: 'token', label: 'HF token' }, { key: 'username', label: 'HF username' }],
 };
+
+// Providers with no browser connect flow (no OAuth, no sign-in-and-confirm
+// import) are hidden from connect cards: Kestrel could only deploy there
+// with a pasted API key or IAM credential. Server adapters stay intact, so
+// pooled operator credentials and future OAuth support still work — remove
+// an id here to bring its card back.
+const CONNECT_HIDDEN_PROVIDERS = new Set(['flyio', 'google-cloud-run', 'aws-ecs-express', 'digitalocean-app-platform', 'heroku']);
 
 const activationNotes: Record<string, string> = {
   flyio: 'Requires Kestrel OCI image building and registry publishing before it can be selected.',
@@ -85,7 +95,10 @@ export default function ManagedHostingPanel({
 
   const refresh = useCallback(async () => {
     if (!organizationId || !accessToken) return;
-    const response = await fetch(`${apiBase}/workspaces/${organizationId}/hosting/providers`, {
+    // ?projectId lets the server attach zero-credential handoff URLs
+    // (provider import pages pre-filled with this project's repo).
+    const handoffQuery = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    const response = await fetch(`${apiBase}/workspaces/${organizationId}/hosting/providers${handoffQuery}`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (response.ok) {
@@ -96,7 +109,7 @@ export default function ManagedHostingPanel({
         if (pricing.ok) setHerokuPricing(await pricing.json());
       } catch { setHerokuPricing(null); }
     }
-  }, [apiBase, accessToken, organizationId]);
+  }, [apiBase, accessToken, organizationId, projectId]);
 
   const refreshDeployments = useCallback(async () => {
     if (!projectId || !accessToken) return;
@@ -279,7 +292,7 @@ export default function ManagedHostingPanel({
       {message && <div className="notice mb-4" role="status">{message}</div>}
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {providers.map((provider) => {
+        {providers.filter((provider) => !CONNECT_HIDDEN_PROVIDERS.has(provider.id) || provider.connected).map((provider) => {
           const status = provider.connection?.status;
           const providerFields = fields[provider.id] || [];
           return (
@@ -295,13 +308,59 @@ export default function ManagedHostingPanel({
               {provider.id === 'railway' || provider.id === 'vercel' ? (
                 <p className="mt-2 text-xs text-neutral-500">Git-connected deployments may also be triggered by the provider's native Git integration.</p>
               ) : null}
-              <div className="mt-3">
-                <button className="btn btn-light text-xs" onClick={() => {
-                  setEditingProvider(editingProvider === provider.id ? null : provider.id);
-                  setCredentials({});
-                }}>
-                  {provider.connected ? 'Update credentials' : 'Connect provider'}
-                </button>
+              <div className="mt-3 flex flex-col gap-2">
+                {/* Zero-key connect: the provider's own sign-in-and-confirm
+                    import page, pre-filled with this project's repo. No API
+                    key ever touches Kestrel. Providers without that flow
+                    honestly say why they need a key (apiKeyNote). */}
+                {!provider.connected && provider.handoffUrl && (
+                  <>
+                    <button className="btn btn-dark text-xs" onClick={() => window.open(provider.handoffUrl!, '_blank', 'noopener')}>
+                      Connect {provider.name}
+                    </button>
+                    <p className="text-xs text-neutral-500">
+                      Sign in on {provider.name} and confirm the import — no API key needed.{' '}
+                      <button
+                        className="underline"
+                        type="button"
+                        onClick={() => {
+                          setEditingProvider(editingProvider === provider.id ? null : provider.id);
+                          setCredentials({});
+                        }}
+                      >
+                        Use an API key instead
+                      </button>
+                    </p>
+                  </>
+                )}
+                {!provider.connected && !provider.handoffUrl && provider.needsRepository && (
+                  <p className="text-xs text-neutral-500">
+                    Connect a Git repository to this project to link {provider.name} with one click — or{' '}
+                    <button
+                      className="underline"
+                      type="button"
+                      onClick={() => {
+                        setEditingProvider(editingProvider === provider.id ? null : provider.id);
+                        setCredentials({});
+                      }}
+                    >
+                      use an API key
+                    </button>.
+                  </p>
+                )}
+                {(!provider.zeroCredential || provider.connected) && (
+                  <>
+                    {provider.apiKeyNote && !provider.connected && (
+                      <p className="text-xs text-neutral-500">{provider.apiKeyNote}</p>
+                    )}
+                    <button className="btn btn-light text-xs" onClick={() => {
+                      setEditingProvider(editingProvider === provider.id ? null : provider.id);
+                      setCredentials({});
+                    }}>
+                      {provider.connected ? 'Update credentials' : editingProvider === provider.id ? 'Hide API key form' : 'Connect with API key'}
+                    </button>
+                  </>
+                )}
               </div>
               {editingProvider === provider.id && (
                 <div className="mt-4 space-y-3 border-t pt-3">
