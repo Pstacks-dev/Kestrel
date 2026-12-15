@@ -3,8 +3,12 @@ node_modules
 .env
 .env.*
 !.env.example
+!.env.worker.example
+.neon-url.txt
 .kestrel-data
 .kestrel-worker
+.claude
+.vercel
 dist
 coverage
 *.log
